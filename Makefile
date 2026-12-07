@@ -96,9 +96,9 @@ viewer:
 mbot: build
 	./launch_mbot_docker.bash $(MBOT_HOST) $(MBOT_PORT)
 
-# *CHANGES*: Launch Trossen RX200 arm runtime with ROSBridge protocol interface.
-arm: build
-	./launch_arm.bash $(ARM_HOST) $(ARM_PORT)
+# *CHANGES*: Run the FSM without the simulated joint-state publisher so rx200_driver owns /joint_states.
+arm: main
+	./main --arm
 
 # *CHANGES*: Launch MBot Omni navigation runtime inside Docker environment.
 mbot-docker: build

@@ -81,6 +81,7 @@
   const btnArmSleep = document.getElementById('btnArmSleep');
   const btnArmRelease = document.getElementById('btnArmRelease');
   const btnArmGrasp = document.getElementById('btnArmGrasp');
+  const btnArmImaginaryChess = document.getElementById('btnArmImaginaryChess');
   const btnArmChessPickAndPlace = document.getElementById('btnArmChessPickAndPlace');
   let externalConnected = false;
 
@@ -1074,11 +1075,13 @@
           if (mbotControlsDeck) mbotControlsDeck.style.display = 'flex';
           if (rx200ControlsDeck) rx200ControlsDeck.style.display = 'none';
           if (extActiveProtocolBadge) extActiveProtocolBadge.textContent = 'MBot Bridge';
-        } else if (mode === 'rosbridge') {
-          if (extPortInput) extPortInput.value = '9090';
+        } else if (mode === 'rx200_driver') {
+          // *CHANGES*: The hardware driver is a local client of the Project 3 runtime on 9095.
+          if (extHostInput) extHostInput.value = '127.0.0.1';
+          if (extPortInput) extPortInput.value = '9095';
           if (mbotControlsDeck) mbotControlsDeck.style.display = 'none';
           if (rx200ControlsDeck) rx200ControlsDeck.style.display = 'flex';
-          if (extActiveProtocolBadge) extActiveProtocolBadge.textContent = 'ROSBridge';
+          if (extActiveProtocolBadge) extActiveProtocolBadge.textContent = 'RX200 Driver';
         } else {
           if (mbotControlsDeck) mbotControlsDeck.style.display = 'none';
           if (rx200ControlsDeck) rx200ControlsDeck.style.display = 'none';
@@ -1102,7 +1105,7 @@
           // Connect
           const mode = extProtocolSelect ? extProtocolSelect.value : 'mbot';
           const host = extHostInput ? extHostInput.value.trim() || '127.0.0.1' : '127.0.0.1';
-          const port = extPortInput ? parseInt(extPortInput.value, 10) || (mode === 'mbot' ? 5005 : 9090) : (mode === 'mbot' ? 5005 : 9090);
+          const port = extPortInput ? parseInt(extPortInput.value, 10) || (mode === 'mbot' ? 5005 : 9095) : (mode === 'mbot' ? 5005 : 9095);
 
           if (extConnDot) extConnDot.className = 'ext-status-dot connecting';
           if (extConnStatusText) extConnStatusText.textContent = `Connecting to ${mode} at ${host}:${port}...`;
@@ -1126,9 +1129,9 @@
                     break;
                   }
                 }
-              } else if (mode === 'rosbridge' && robotSelect) {
+              } else if (mode === 'rx200_driver' && robotSelect) {
                 for (let i = 0; i < robotSelect.options.length; i++) {
-                  if (robotSelect.options[i].value.includes('rx200')) {
+                  if (robotSelect.options[i].value.includes('rx200_driver/urdf')) {
                     robotSelect.selectedIndex = i;
                     loadSelectedRobot();
                     break;
@@ -1247,25 +1250,51 @@
     }
 
     // Trossen RX200 Arm Actions
-    function sendArmCommand(action) {
+    function sendArmCommand(action, data = undefined) {
       fetch('/api/external_robot/arm/command', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action }),
+        body: JSON.stringify({ action, data }),
       }).then(r => r.json()).then(data => {
         console.log(`[RX200 Arm] Command ${action}:`, data);
       }).catch(err => alert(`Arm command error: ${err.message}`));
     }
 
     if (btnArmHome) btnArmHome.addEventListener('click', () => sendArmCommand('home'));
-    if (btnArmSleep) btnArmSleep.addEventListener('click', () => sendArmCommand('sleep'));
-    if (btnArmRelease) btnArmRelease.addEventListener('click', () => sendArmCommand('release'));
-    if (btnArmGrasp) btnArmGrasp.addEventListener('click', () => sendArmCommand('grasp'));
+    if (btnArmSleep) btnArmSleep.addEventListener('click', () => sendArmCommand('raise'));
+    // *CHANGES*: Hold-to-jog emits small relative trajectory updates; hardware remains safety-limited by rx200_driver.
+    let jogTimer = null;
+    function stopManualJog() {
+      if (jogTimer !== null) {
+        clearInterval(jogTimer);
+        jogTimer = null;
+      }
+    }
+    document.querySelectorAll('.arm-jog').forEach((button) => {
+      const jog = () => sendArmCommand('jog', {
+        joint: button.dataset.joint,
+        delta: Number(button.dataset.delta),
+      });
+      button.addEventListener('pointerdown', (event) => {
+        event.preventDefault();
+        stopManualJog();
+        jog();
+        jogTimer = setInterval(jog, 250);
+      });
+      button.addEventListener('pointerup', stopManualJog);
+      button.addEventListener('pointerleave', stopManualJog);
+      button.addEventListener('pointercancel', stopManualJog);
+    });
+    window.addEventListener('blur', stopManualJog);
+    if (btnArmImaginaryChess) {
+      btnArmImaginaryChess.addEventListener('click', () => sendArmCommand('imaginary_chess'));
+    }
     if (btnArmChessPickAndPlace) {
       btnArmChessPickAndPlace.addEventListener('click', () => {
         if (robotSelect) {
           for (let i = 0; i < robotSelect.options.length; i++) {
-            if (robotSelect.options[i].value.includes('rx200_chess') || robotSelect.options[i].value.includes('rx200')) {
+            // *CHANGES*: Keep the physical driver URDF active; the chess-board URDF is visualization-only.
+            if (robotSelect.options[i].value.includes('rx200_driver/urdf')) {
               if (robotSelect.selectedIndex !== i) {
                 robotSelect.selectedIndex = i;
                 loadSelectedRobot();
@@ -1274,7 +1303,7 @@
             }
           }
         }
-        sendArmCommand('chess_pick_and_place');
+        sendArmCommand('wave');
       });
     }
 
@@ -1337,7 +1366,7 @@
       updateMbotPoseDisplay(status.mbot_pose);
     }
 
-    if (status.mode === 'rosbridge' && status.connected) {
+    if (status.mode === 'rx200_driver' && status.connected) {
       if (rx200ArmStatus) {
         const j = status.arm_joints || {};
         const keys = Object.keys(j);
@@ -1346,11 +1375,11 @@
           rx200ArmStatus.textContent = `Streaming (${keys.length} joints): ${summary}`;
           rx200ArmStatus.style.color = 'var(--accent-green)';
         } else {
-          rx200ArmStatus.textContent = 'Connected. Waiting for /joint_states telemetry...';
+          rx200ArmStatus.textContent = 'Controls ready. Start rx200_driver `make arm`; it owns /joint_states.';
           rx200ArmStatus.style.color = 'var(--accent-orange)';
         }
       }
-    } else if (status.mode === 'rosbridge' && !status.connected) {
+    } else if (status.mode === 'rx200_driver' && !status.connected) {
       if (rx200ArmStatus && status.status === 'error') {
         rx200ArmStatus.textContent = status.last_error || 'Connection failed';
         rx200ArmStatus.style.color = 'var(--accent-red)';

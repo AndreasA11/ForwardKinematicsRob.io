@@ -19,9 +19,15 @@ void request_stop(int) {
 }
 }
 
-// *CHANGES*: The private demo flag starts the recommended servo and FSM without changing graded runs.
+// *CHANGES*: The private demo/arm flags separate simulated and hardware closed-loop ownership of /joint_states.
 int main(int argc, char** argv) {
     const bool demo = argc == 2 && std::string(argv[1]) == "--demo";
+    // *CHANGES*: Hardware mode starts the FSM but deliberately not the simulated joint-state publisher.
+    const bool arm = argc == 2 && std::string(argv[1]) == "--arm";
+    if (argc != 1 && !demo && !arm) {
+        std::cerr << "Usage: " << argv[0] << " [--demo|--arm]\n";
+        return 2;
+    }
     // *CHANGES*: Run the reusable Project 1 communication layer as the Task 1 runtime.
     middleware::Middleware hub;
     // *CHANGES*: Task 2 registers parameter services before clients can connect.
@@ -32,11 +38,13 @@ int main(int argc, char** argv) {
     // *CHANGES*: Task 6 loads descriptions through parameter services before the gateway opens.
     robot::DescriptionLoader descriptions(hub);
     descriptions.start();
-    // *CHANGES*: Only the demo runtime may run the demo servo and FSM.
+    // *CHANGES*: Demo owns simulated joint states; arm mode leaves them to rx200_driver.
     robot::JointStatePublisher joints(hub);
     robot::FiniteStateMachine fsm(hub);
     if (demo) {
         joints.start();
+        fsm.start();
+    } else if (arm) {
         fsm.start();
     }
     middleware::RosbridgeServer gateway(hub);
@@ -50,8 +58,10 @@ int main(int argc, char** argv) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
     gateway.stop();
-    if (demo) {
+    if (demo || arm) {
         fsm.stop();
+    }
+    if (demo) {
         joints.stop();
     }
     descriptions.stop();

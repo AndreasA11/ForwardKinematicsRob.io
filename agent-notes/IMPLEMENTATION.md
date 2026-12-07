@@ -1,3 +1,37 @@
+# RX200 real hardware-driver integration handoff
+
+## What changed
+
+- Replaced the old external ROSBridge RX200 client and launcher with the supplied `rx200_driver` U2D2/DYNAMIXEL workflow.
+- Added `./main --arm` and `make arm`: the FSM starts, but `JointStatePublisher` does not, so the driver exclusively publishes measured `/joint_states`.
+- Updated the viewer RX200 path to use the local runtime at port 9095 and publish standard `/joint_trajectory` messages. The viewer no longer forwards or sends commands to a remote ROSBridge server.
+- Added hold-to-jog UI controls for all five position-controlled arm joints. They publish small relative trajectory targets from the latest measured pose and pause an active FSM first.
+- Added macOS U2D2 support: `/dev/cu.usbserial-*` discovery and the Darwin `IOSSIOSPEED` 1 Mbps configuration fallback for Python builds without `termios.B1000000`.
+- Added `fsm/rx200_imaginary_chess_pick.json` and its viewer action: a one-shot five-joint hover/descend/lift/carry/place/retract sequence with hardware-sized arrival tolerance and timed imagined grasp/release pauses.
+- Added the driver's hardware-safe `rx200_wave` FSM to the runtime's `fsm/` directory and exposes it through the RX200 viewer control.
+- Pointed the hardware viewer selection at the exact driver URDF and disabled UI gripper commands because the real gripper is PWM/force mode and intentionally not position-controlled by the driver.
+- Documented the required `make arm` + `make -C rx200_driver scan`, `dry-run`, then `arm` sequence in the README.
+
+## Important implementation decisions
+
+The physical driver remains the sole serial/U2D2 owner. It receives `/joint_trajectory`, applies its supplied limit, slew-rate, holder-clearance, and stall safeguards, then returns measured positions on `/joint_states`. This keeps FSM arrival checks closed on hardware.
+
+## Deviations from the plan
+
+The prior plan described a theoretical external ROSBridge connection. The supplied driver documents a direct local TCP/JSON client instead, so the obsolete ROSBridge client and its launcher were removed.
+
+## Known limitations or unresolved questions
+
+Real USB/servo motion was not attempted in this environment. Always run `make -C rx200_driver scan` and `make -C rx200_driver dry-run` before `make -C rx200_driver arm` on the actual machine. The driver unit tests that open loopback sockets cannot run in this sandbox.
+
+## Checks performed
+
+- `make build` and `make test-local` passed.
+- `python3 -m py_compile scripts/viewer.py`, `node --check web/viewer.js`, and JSON validation of `fsm/rx200_wave.json` passed.
+- `make -C rx200_driver test` passed all non-network tests; its 26 socket tests were blocked by sandbox loopback permission (`PermissionError: Operation not permitted`). The repository's TCP `make test` cases are blocked by the same sandbox restriction.
+
+---
+
 # Task 1 implementation handoff
 
 ## What changed

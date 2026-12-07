@@ -159,11 +159,9 @@ The project includes an interactive browser-based 3D digital twin:
 ```
 .
 ├── Makefile                      # Build automation & test targets
-├── launch_arm.bash               # Trossen RX200 arm launch script
 ├── launch_mbot_docker.bash       # MBot Omni navigation & Docker launch script
 ├── bridges/                      # Real-world robot bridges & protocol clients
 │   ├── mbot_client.py            # MBot Bridge WebSocket protocol client
-│   ├── rosbridge_arm_client.py   # ROSBridge client for Trossen RX200 arm
 │   ├── mbot_websocket_spec.md    # MBot Bridge wire protocol specification
 │   └── omni.glb                  # 3D GLTF asset for MBot Omni
 ├── robots/
@@ -336,50 +334,33 @@ The script will:
 
 ---
 
-### 2. Trossen RX200 Robot Arm (ROSBridge Protocol)
+### 2. Trossen RX200 Robot Arm (real U2D2 driver)
 
-The runtime connects to a physical **Trossen RX200** 5-DOF articulated manipulator via the ROSBridge client (`bridges/rosbridge_arm_client.py`), adhering to the setup described in the [ROB380 RX200 Tutorial](https://github.com/tianyiy-tim/rx200-rob380):
+The RX200 uses the included `rx200_driver/` development tool. It speaks DYNAMIXEL Protocol 2.0 directly over the U2D2; no ROS, ROS 2, WebSocket, or separate robot-host connection is used. The driver is the only process that accesses the servos, clamps goals to both URDF and firmware limits, slew-limits commands, detects stalls, and publishes measured hardware state.
 
-- **Transport**: Supports both standard WebSocket (port 9090) and raw TCP newline-delimited JSON (port 9095) with auto-detection.
-- **Kinematics & Telemetry**: Subscribes to `/rx200/joint_states` and `/joint_states`. Received angles (`waist`, `shoulder`, `elbow`, `wrist_angle`, `wrist_rotate`, `left_finger`, `right_finger`) are fed into the C++ recursive forward kinematics engine, computing SE(3) link matrices published on `/xform_world`.
-- **Motion Execution**: Publishes multi-joint setpoints to `/rx200/joint_trajectory` (`trajectory_msgs/JointTrajectory`).
+Run this from two terminals after the 12 V supply and U2D2 are connected:
 
-#### Hardware Setup & Connection:
-1. Connect the RX200 arm via USB (U2D2 serial interface) and power with 12V DC.
-2. Launch the robot's ROS 2 driver and ROSBridge node on the robot controller:
-   ```bash
-   ros2 launch interbotix_xsarm_control xsarm_control.launch.py robot_model:=rx200
-   ros2 launch rosbridge_server rosbridge_websocket_launch.xml
-   ```
-3. Launch the project's RX200 visualizer and interface runtime:
-   ```bash
-   # Connect to local rosbridge (127.0.0.1:9090):
-   make arm
+```bash
+# Terminal 1: runtime + FSM, but no simulated /joint_states publisher.
+make arm
 
-   # Connect to a physical robot over Wi-Fi / Ethernet:
-   make arm ARM_HOST=192.168.1.105 ARM_PORT=9090
+# Terminal 2: inspect the bus first (read-only), then exercise the safe dry run.
+make -C rx200_driver scan
+make -C rx200_driver dry-run
 
-   # Or run the launch script directly:
-   ./launch_arm.bash 192.168.1.105 9090
-   ```
-4. Alternatively, use the 3D Viewer web interface:
-   - Open `http://127.0.0.1:8092`.
-   - In the **External Robot Gateway** panel, select **Trossen RX200 (ROSBridge / :9090 / :9095)**.
-   - Enter the robot's IP/hostname and port.
-   - Click **⚡ Connect to External Robot**. The active model switches to `rx200.urdf`.
-   - The digital twin mirrors the physical arm in real time from incoming `/joint_states`. Use presets (**Home Pose**, **Sleep Pose**, **Open Gripper**, **Close Gripper**) to control the arm.
+# Only after the dry run looks correct: enable real hardware motion.
+make -C rx200_driver arm
+```
 
-#### Mimicking Chess Pick-and-Place on the Trossen RX200:
-The runtime provides complete kinematic mapping from the original Chess Manipulator Arm portfolio to the Trossen RX200 arm, executing the **1. e2 ➔ e4** chess pawn pick-and-place move:
-- **Kinematic Models**:
-  - `urdf-files/rx200_chess.urdf` & `robots/rx200/rx200_chess.urdf`: Integrates the Trossen RX200 arm with the 8x8 chessboard and chess pieces (pawns, king, knight) with prismatic degrees of freedom for the pawn.
-  - `urdf-files/rx200.urdf` & `robots/rx200/rx200.urdf`: Standalone 12-DOF RX200 arm model.
-- **Choreography FSMs**:
-  - `fsm/rx200_chess_pick_and_place.json`: Full 9-DOF pick-and-place sequence animating both the RX200 arm and the pawn moving from e2 to e4 in the 3D visualizer.
-  - `fsm/rx200_chess_arm_only.json`: Pure 7-DOF arm sequence tailored for direct physical robot arm execution.
-- **Execution & Real-Time Sync**:
-  - Click **♟️ Execute Chess Move: Pick & Place (e2 ➔ e4)** in the RX200 panel on the 3D Viewer web interface, or select `rx200_chess_pick_and_place` from the FSM dropdown.
-  - Target trajectory setpoints are dispatched to the C++ Forward Kinematics engine and streamed over ROSBridge (`/rx200/joint_trajectory` and `/rx200/arm_controller/joint_trajectory`) so the physical arm mimics picking up the piece in real life in lockstep with the visualizer.
+In this closed-loop mode the FSM publishes `/joint_trajectory`, the driver follows it and publishes measured `/joint_states`, and the runtime renders `/xform_world` from the actual arm. The FSM therefore waits for hardware arrival rather than simulated arrival. Do not run `make demo` or any other `/joint_states` publisher with this mode.
+
+For hand-guiding instead, start `make run` and use `make -C rx200_driver teach`; it never writes to or energizes the servos. The web viewer connects only to the local runtime at port 9095. Select **Trossen RX200 (local hardware driver)** to enable Home/Raise controls and hold-to-jog buttons for the waist, shoulder, elbow, wrist pitch, and wrist roll. Each UI update is only a small relative target; the driver remains responsible for clamping and slew limiting. Manual jog pauses an active FSM before publishing its target.
+
+The supplied real driver deliberately does not command the PWM/force-mode gripper, so its open/close controls remain unavailable. A calibrated force limit and explicit gripper-safety procedure are required before adding that capability; position commands would be unsafe and are not accepted by the driver.
+
+The included `fsm/rx200_wave.json` uses the hardware-sized `epsilon: 0.1` required by the RX200's proportional position control. Review `rx200_driver/README.md` before operating the arm, especially its holder-clearance and torque warnings.
+
+`fsm/rx200_imaginary_chess_pick.json` is a one-shot, five-joint demonstration of a hover, descend, imagined grasp pause, lift, carry, place, imagined release pause, and retract. It is suitable only for an empty, clear workspace: it does not control the physical PWM gripper and has no collision sensing or knowledge of a real chessboard.
 
 ---
 

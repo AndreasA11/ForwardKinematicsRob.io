@@ -30,7 +30,6 @@ if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
 from bridges.mbot_client import MbotClient
-from bridges.rosbridge_arm_client import RosbridgeArmClient
 
 
 class ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
@@ -51,7 +50,8 @@ class TcpRosbridgeClient:
         self.host = host
         self.port = port
         self.sock = None
-        self.lock = threading.Lock()
+        # *CHANGES*: Manual jog resolves telemetry while holding bridge state, so nested status access must be safe.
+        self.lock = threading.RLock()
         self.call_lock = threading.Lock()
         self.connected = False
         self.running = True
@@ -229,26 +229,6 @@ class TcpRosbridgeClient:
                 self._broadcast(msg)
             elif topic == "/joint_trajectory":
                 self._broadcast(msg)
-                # Forward trajectory setpoints to physical RX200 arm if connected
-                if external_bridge and external_bridge.arm_client and external_bridge.status == "connected":
-                    body = msg.get("msg", {})
-                    names = body.get("joint_names", [])
-                    points = body.get("points", [])
-                    if points and names:
-                        pt = points[0]
-                        positions = pt.get("positions", [])
-                        duration = 1.4
-                        tf = pt.get("time_from_start", {})
-                        if isinstance(tf, dict):
-                            dur = tf.get("sec", 0) + tf.get("nanosec", 0) * 1e-9
-                            if dur > 0.1:
-                                duration = dur
-                        arm_pos = {}
-                        for n, p in zip(names, positions):
-                            if n in RosbridgeArmClient.RX200_JOINTS:
-                                arm_pos[n] = float(p)
-                        if arm_pos:
-                            external_bridge.arm_client.send_joint_positions(arm_pos, duration=duration)
         elif op == "service_response":
             call_id = msg.get("id")
             if call_id:
@@ -282,14 +262,14 @@ external_bridge = None
 
 
 class ExternalRobotBridge:
-    """Manages an active external robot connection (MBot Bridge or ROSBridge).
+    """Manages an MBot bridge or the local RX200 hardware-driver control path.
 
     Enforces the constraint: only one external robot client is active at a time.
     """
 
     def __init__(self, local_client: Optional[TcpRosbridgeClient] = None):
         self.local_client = local_client
-        self.mode = "none"  # "none", "mbot", "rosbridge"
+        self.mode = "none"  # "none", "mbot", "rx200_driver"
         self.host = "127.0.0.1"
         self.port = 5005
         self.status = "disconnected"  # "disconnected", "connecting", "connected", "error"
@@ -297,13 +277,20 @@ class ExternalRobotBridge:
         self.lock = threading.Lock()
 
         self.mbot_client: Optional[MbotClient] = None
-        self.arm_client: Optional[RosbridgeArmClient] = None
-
         self.latest_mbot_pose = None
         self.latest_arm_joints: Dict[str, float] = {}
+        # *CHANGES*: Retain jog targets so a held UI button accumulates small moves between telemetry samples.
+        self.manual_targets: Dict[str, float] = {}
 
     def get_status(self) -> Dict[str, Any]:
         with self.lock:
+            # *CHANGES*: Hardware telemetry arrives through the local runtime from rx200_driver.
+            arm_message = self.local_client.latest_joint_states if self.local_client else None
+            arm_joints = {}
+            if isinstance(arm_message, dict):
+                body = arm_message.get("msg", {})
+                if isinstance(body, dict):
+                    arm_joints = dict(zip(body.get("name", []), body.get("position", [])))
             return {
                 "mode": self.mode,
                 "host": self.host,
@@ -312,7 +299,7 @@ class ExternalRobotBridge:
                 "status": self.status,
                 "last_error": self.last_error,
                 "mbot_pose": self.latest_mbot_pose,
-                "arm_joints": self.latest_arm_joints,
+                "arm_joints": arm_joints,
             }
 
     def disconnect(self):
@@ -323,12 +310,6 @@ class ExternalRobotBridge:
                 except Exception:
                     pass
                 self.mbot_client = None
-            if self.arm_client:
-                try:
-                    self.arm_client.disconnect()
-                except Exception:
-                    pass
-                self.arm_client = None
             self.mode = "none"
             self.status = "disconnected"
             self.last_error = ""
@@ -387,44 +368,19 @@ class ExternalRobotBridge:
             print(f"[External Robot Bridge] Successfully connected to MBot Bridge at {self.host}:{self.port}")
             return True, "Connected to MBot Bridge"
 
-        elif mode == "rosbridge":
-            client = RosbridgeArmClient(self.host, self.port)
-            if not client.connect():
-                err = f"Could not connect to ROSBridge arm at {self.host}:{self.port}"
+        elif mode == "rx200_driver":
+            # *CHANGES*: The real driver is a local client of this runtime, not a ROSBridge server.
+            if not self.local_client or not self.local_client.connected:
+                err = "Project 3 runtime is not connected on 127.0.0.1:9095"
                 with self.lock:
                     self.status = "error"
                     self.last_error = err
-                print(f"[External Robot Bridge] {err}")
                 return False, err
-
-            def on_joints(joint_dict):
-                self.latest_arm_joints = joint_dict
-                # Forward to local C++ runtime /joint_states
-                names = list(joint_dict.keys())
-                positions = list(joint_dict.values())
-                js_msg = {
-                    "name": names,
-                    "position": positions,
-                }
-                if self.local_client and self.local_client.connected:
-                    self.local_client._send_raw({
-                        "op": "publish",
-                        "topic": "/joint_states",
-                        "msg": js_msg,
-                    })
-                if self.local_client:
-                    self.local_client._broadcast({
-                        "topic": "/joint_states",
-                        "msg": js_msg,
-                    })
-
-            client.add_joint_callback(on_joints)
-
             with self.lock:
-                self.arm_client = client
+                self.host = self.local_client.host
+                self.port = self.local_client.port
                 self.status = "connected"
-            print(f"[External Robot Bridge] Successfully connected to ROSBridge at {self.host}:{self.port}")
-            return True, "Connected to ROSBridge robot arm"
+            return True, "Runtime ready. Start rx200_driver with `make arm` to control hardware."
 
         else:
             with self.lock:
@@ -455,40 +411,57 @@ class ExternalRobotBridge:
 
     def arm_command(self, action: str, data: Any = None) -> Tuple[bool, str]:
         with self.lock:
-            if action in ("chess_pick_and_place", "chess_move"):
-                # 1. Trigger autonomous chess pick and place sequence directly on physical arm if connected
-                if self.arm_client and self.status == "connected":
-                    self.arm_client.execute_chess_pick_and_place(duration_per_step=1.4)
-                # 2. Also start the local C++ FSM so the 3D visualizer animates in sync
-                if self.local_client and self.local_client.connected:
-                    ident = "rx200_chess_pick_and_place"
-                    cand = os.path.join(ROOT_DIR, "fsm", f"{ident}.json")
-                    if not os.path.exists(cand):
-                        ident = "rx200_chess_arm_only"
-                    ok1, res1 = self.local_client.call_service("/fsm/load_from_file", {"identifier": ident})
-                    if ok1:
-                        self.local_client.call_service("/fsm/update_logic", res1)
-                        self.local_client.call_service("/fsm/set_running", {"data": True})
-                        return True, f"Started {ident} on RX200 and visualizer"
-                if self.arm_client and self.status == "connected":
-                    return True, "Executing Chess Pick & Place on physical RX200"
-                return False, "Could not start chess FSM"
-
-            if not self.arm_client or self.status != "connected":
-                return False, "ROSBridge arm is not connected"
-            if action in ("home", "sleep", "upright"):
-                ok = self.arm_client.go_to_preset(action)
-                return ok, f"Preset {action} sent" if ok else "Failed to send preset"
-            elif action == "release":
-                ok = self.arm_client.release_gripper()
-                return ok, "Gripper released" if ok else "Failed to release gripper"
-            elif action == "grasp":
-                ok = self.arm_client.grasp_gripper()
-                return ok, "Gripper grasped" if ok else "Failed to grasp gripper"
-            elif action == "positions" and isinstance(data, dict):
-                ok = self.arm_client.send_joint_positions(data)
-                return ok, "Joint positions sent" if ok else "Failed to send positions"
-            return False, f"Unknown arm action: {action}"
+            # *CHANGES*: Send only the documented trajectory topic; the driver clamps and slew-limits it.
+            if self.status != "connected" or not self.local_client or not self.local_client.connected:
+                return False, "Connect the RX200 Driver control path to the local runtime first"
+            if action in ("wave", "imaginary_chess"):
+                self.manual_targets.clear()
+                identifier = "rx200_wave" if action == "wave" else "rx200_imaginary_chess_pick"
+                ok, logic = self.local_client.call_service("/fsm/load_from_file", {"identifier": identifier})
+                if not ok:
+                    return False, f"Could not load {identifier} from fsm/"
+                ok, _ = self.local_client.call_service("/fsm/update_logic", logic)
+                if not ok:
+                    return False, f"Could not activate {identifier}"
+                ok, _ = self.local_client.call_service("/fsm/set_running", {"data": True})
+                return ok, f"Started {identifier}; hardware follows only when rx200_driver make arm is running"
+            if action == "jog":
+                if not isinstance(data, dict):
+                    return False, "Manual jog requires a joint and a delta"
+                joint, delta = data.get("joint"), data.get("delta")
+                movable = {"waist", "shoulder", "elbow", "wrist_angle", "wrist_rotate"}
+                if joint not in movable or not isinstance(delta, (int, float)) or isinstance(delta, bool):
+                    return False, "Manual jog must name a movable RX200 arm joint and numeric delta"
+                if not math.isfinite(delta) or abs(delta) > 0.25:
+                    return False, "Manual jog delta must be finite and no more than 0.25 rad"
+                latest = self.get_status()["arm_joints"]
+                current = latest.get(joint)
+                if (not isinstance(current, (int, float)) or isinstance(current, bool)
+                        or not math.isfinite(current)):
+                    return False, "Waiting for measured arm telemetry; start rx200_driver make arm first"
+                # *CHANGES*: Pause any active choreography before manual commands share its trajectory topic.
+                self.local_client.call_service("/fsm/set_running", {"data": False})
+                target = self.manual_targets.get(joint, float(current)) + float(delta)
+                self.manual_targets[joint] = target
+                names, positions = [joint], [target]
+            else:
+                names = positions = None
+            poses = {
+                "home": [0.0, 0.05, -0.15, 0.2, 0.0],
+                "raise": [0.0, -0.3, -0.55, 0.9, 0.0],
+            }
+            if action == "positions" and isinstance(data, dict):
+                self.manual_targets.clear()
+                names, positions = list(data.keys()), list(data.values())
+            elif action in poses:
+                self.manual_targets.clear()
+                names, positions = ["waist", "shoulder", "elbow", "wrist_angle", "wrist_rotate"], poses[action]
+            elif action != "jog":
+                return False, "The real RX200 driver does not command its PWM gripper from this UI"
+            message = {"joint_names": names, "points": [{"positions": positions}]}
+            if not self.local_client._send_raw({"op": "publish", "topic": "/joint_trajectory", "msg": message}):
+                return False, "Failed to publish /joint_trajectory"
+            return True, "Published a slew-limited trajectory for the RX200 driver"
 
 
 class ViewerRequestHandler(BaseHTTPRequestHandler):
@@ -593,9 +566,10 @@ class ViewerRequestHandler(BaseHTTPRequestHandler):
             rx200_chess_path = os.path.join(ROOT_DIR, "urdf-files", "rx200_chess.urdf")
             if os.path.exists(rx200_chess_path):
                 robots.append({"id": "rx200_chess", "name": "Trossen RX200 (Chess Manipulator Arm)", "path": "urdf-files/rx200_chess.urdf"})
-            rx200_path = os.path.join(ROOT_DIR, "urdf-files", "rx200.urdf")
+            # *CHANGES*: The hardware entry uses the exact URDF shipped with the real driver.
+            rx200_path = os.path.join(ROOT_DIR, "rx200_driver", "urdf", "rx200.urdf")
             if os.path.exists(rx200_path):
-                robots.append({"id": "rx200", "name": "Trossen RX200 (Standalone Arm)", "path": "urdf-files/rx200.urdf"})
+                robots.append({"id": "rx200_hardware", "name": "Trossen RX200 (Real Hardware Driver)", "path": "rx200_driver/urdf/rx200.urdf"})
             chess_path = os.path.join(ROOT_DIR, "urdf-files", "chess_arm.urdf")
             if os.path.exists(chess_path):
                 robots.append({"id": "chess_arm", "name": "Chess Manipulator Arm (7-DOF)", "path": "urdf-files/chess_arm.urdf"})
@@ -967,8 +941,6 @@ def main():
     parser.add_argument("--rosbridge-host", type=str, default="127.0.0.1", help="C++ TCP rosbridge host (default: 127.0.0.1)")
     parser.add_argument("--mbot-host", type=str, default="", help="MBot Bridge host to connect on startup")
     parser.add_argument("--mbot-port", type=int, default=5005, help="MBot Bridge port (default: 5005)")
-    parser.add_argument("--external-rosbridge-host", type=str, default="", help="External ROSBridge arm host to connect on startup")
-    parser.add_argument("--external-rosbridge-port", type=int, default=9090, help="External ROSBridge arm port (default: 9090)")
     parser.add_argument("--no-open", action="store_true", help="Do not automatically open web browser")
     args = parser.parse_args()
 
@@ -981,11 +953,6 @@ def main():
             time.sleep(1.0)
             external_bridge.connect("mbot", args.mbot_host, args.mbot_port)
         threading.Thread(target=auto_connect_mbot, daemon=True).start()
-    elif args.external_rosbridge_host:
-        def auto_connect_arm():
-            time.sleep(1.0)
-            external_bridge.connect("rosbridge", args.external_rosbridge_host, args.external_rosbridge_port)
-        threading.Thread(target=auto_connect_arm, daemon=True).start()
 
     try:
         server = ThreadedHTTPServer(("127.0.0.1", args.port), ViewerRequestHandler)
@@ -1018,8 +985,6 @@ def main():
     print(f" Protocol:    HTTP/1.1 + Server-Sent Events (NO WebSocket gateway)")
     if args.mbot_host:
         print(f" MBot Bridge: Auto-connecting to ws://{args.mbot_host}:{args.mbot_port}")
-    if args.external_rosbridge_host:
-        print(f" Ext ROSBridge: Auto-connecting to {args.external_rosbridge_host}:{args.external_rosbridge_port}")
     print("=================================================================")
 
     if not args.no_open:

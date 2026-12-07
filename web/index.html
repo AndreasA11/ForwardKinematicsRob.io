@@ -64,7 +64,7 @@
               <label style="font-size: 10px; color: var(--text-dim); text-transform: uppercase;">Connection Protocol</label>
               <select id="extProtocolSelect" class="select-control" style="margin-top: 2px;">
                 <option value="mbot">MBot Omni (MBot Bridge / WS :5005)</option>
-                <option value="rosbridge">Trossen RX200 (ROSBridge / :9090 / :9095)</option>
+                <option value="rx200_driver">Trossen RX200 (local hardware driver)</option>
                 <option value="none">Disconnected / Local Only</option>
               </select>
             </div>
@@ -72,18 +72,18 @@
             <!-- Host & Port Inputs -->
             <div class="grid-2col">
               <div>
-                <label style="font-size: 10px; color: var(--text-dim); text-transform: uppercase;">Host / IP</label>
-                <input type="text" id="extHostInput" class="text-input" value="127.0.0.1" placeholder="IP or hostname" />
+                <label style="font-size: 10px; color: var(--text-dim); text-transform: uppercase;">Runtime host</label>
+                <input type="text" id="extHostInput" class="text-input" value="127.0.0.1" readonly />
               </div>
               <div>
-                <label style="font-size: 10px; color: var(--text-dim); text-transform: uppercase;">Port</label>
-                <input type="number" id="extPortInput" class="text-input" value="5005" placeholder="Port" />
+                <label style="font-size: 10px; color: var(--text-dim); text-transform: uppercase;">Runtime port</label>
+                <input type="number" id="extPortInput" class="text-input" value="9095" readonly />
               </div>
             </div>
 
             <!-- Connect / Disconnect Button -->
             <button id="btnToggleExtConnect" class="btn btn-primary" style="width: 100%;">
-              ⚡ Connect to External Robot
+              ⚡ Enable Hardware Controls
             </button>
 
             <!-- Status Indicator -->
@@ -134,18 +134,35 @@
               </button>
             </div>
 
-            <!-- Trossen RX200 Arm Controls (visible when ROSBridge selected) -->
+            <!-- Trossen RX200 controls publish /joint_trajectory for rx200_driver. -->
             <div id="rx200ControlsDeck" style="display: none; flex-direction: column; gap: 6px; margin-top: 4px; border-top: 1px solid var(--border-color); padding-top: 8px;">
               <div class="section-title" style="color: var(--accent-purple); font-size: 10px;">RX200 Arm Telemetry</div>
-              <div style="font-size: 11px; color: var(--text-muted);" id="rx200ArmStatus">Streaming joint telemetry from ROSBridge...</div>
+              <div style="font-size: 11px; color: var(--text-muted);" id="rx200ArmStatus">Start the local RX200 driver to stream measured joints.</div>
               <div class="grid-2col" style="margin-top: 4px;">
                 <button class="btn btn-secondary btn-sm" id="btnArmHome">🏠 Home Pose</button>
-                <button class="btn btn-secondary btn-sm" id="btnArmSleep">💤 Sleep Pose</button>
-                <button class="btn btn-secondary btn-sm" id="btnArmRelease">🖐️ Open Gripper</button>
-                <button class="btn btn-secondary btn-sm" id="btnArmGrasp">✊ Close Gripper</button>
+                <button class="btn btn-secondary btn-sm" id="btnArmSleep">⬆ Raise Pose</button>
+                <button class="btn btn-secondary btn-sm" id="btnArmRelease" disabled title="The real driver deliberately does not control the PWM gripper">Gripper unavailable</button>
+                <button class="btn btn-secondary btn-sm" id="btnArmGrasp" disabled title="The real driver deliberately does not control the PWM gripper">Gripper unavailable</button>
               </div>
+              <div class="section-title" style="margin-top: 8px;">Manual Jog — hold a button for continuous motion</div>
+              <div style="font-size: 10px; color: var(--text-dim);">Each press is a 0.04 rad step. The real driver still clamps limits and slew-rates every command.</div>
+              <div class="grid-2col" style="margin-top: 4px;">
+                <button class="btn btn-secondary btn-sm arm-jog" data-joint="waist" data-delta="0.04">← Base Left</button>
+                <button class="btn btn-secondary btn-sm arm-jog" data-joint="waist" data-delta="-0.04">Base Right →</button>
+                <button class="btn btn-secondary btn-sm arm-jog" data-joint="shoulder" data-delta="-0.04">↑ Shoulder Up</button>
+                <button class="btn btn-secondary btn-sm arm-jog" data-joint="shoulder" data-delta="0.04">Shoulder Down ↓</button>
+                <button class="btn btn-secondary btn-sm arm-jog" data-joint="elbow" data-delta="-0.04">Reach Out</button>
+                <button class="btn btn-secondary btn-sm arm-jog" data-joint="elbow" data-delta="0.04">Retract</button>
+                <button class="btn btn-secondary btn-sm arm-jog" data-joint="wrist_angle" data-delta="-0.04">Wrist Up</button>
+                <button class="btn btn-secondary btn-sm arm-jog" data-joint="wrist_angle" data-delta="0.04">Wrist Down</button>
+                <button class="btn btn-secondary btn-sm arm-jog" data-joint="wrist_rotate" data-delta="0.08">Wrist CCW</button>
+                <button class="btn btn-secondary btn-sm arm-jog" data-joint="wrist_rotate" data-delta="-0.08">Wrist CW</button>
+              </div>
+              <button class="btn btn-primary btn-sm" id="btnArmImaginaryChess" style="margin-top: 4px; font-weight: 600; width: 100%; font-size: 11px;">
+                ♟ Run Imaginary Chess Pick &amp; Place
+              </button>
               <button class="btn btn-primary btn-sm" id="btnArmChessPickAndPlace" style="margin-top: 4px; font-weight: 600; width: 100%; font-size: 11px;">
-                ♟️ Execute Chess Move: Pick & Place (e2 ➔ e4)
+                👋 Run RX200 Hardware Wave
               </button>
             </div>
           </div>
