@@ -1,4 +1,4 @@
-.PHONY: build run demo demo-portfolio portfolio portfolio-video viewer clean test test-tcp mbot mbot-docker arm
+.PHONY: build run demo demo-portfolio portfolio portfolio-video viewer visualizer clean test test-tcp mbot mbot-docker arm
 PUGIXML := third_party/pugixml
 build: main build/urdf_example
 
@@ -59,6 +59,9 @@ build/finite_state_machine_test: tests-local/finite_state_machine_test.cpp src/f
 
 test:
 	@python3 tests/run_tests.py $(TESTS)
+
+visualizer:
+	python3 visualizer/server.py
 
 test-local: build/robot_model_test build/math3d_test build/forward_kinematics_test build/robot_description_loader_test build/robot_state_publisher_test build/topic_lifecycle_test build/world_state_publisher_test build/joint_state_publisher_test build/finite_state_machine_test
 	./build/robot_model_test

@@ -1,0 +1,20 @@
+/* Shared by every page. */
+body { font: 14px/1.4 system-ui, sans-serif; margin: 0; background: #f6f6f4; color: #1d1d1b; }
+main { display: grid; grid-template-columns: 330px 1fr; gap: 16px; padding: 16px; }
+main > h1 { grid-column: 1 / -1; margin: 0; font-size: 20px; }
+aside { display: flex; flex-direction: column; gap: 10px; }
+fieldset { border: 1px solid #ccc; border-radius: 6px; background: #fff; }
+legend { font-weight: 600; }
+label { display: block; margin: 3px 0; }
+input[type=number] { width: 6em; }
+input[type=range] { width: 100%; }
+textarea { width: 100%; height: 8em; font: 12px monospace; box-sizing: border-box; }
+button { margin: 2px 2px 2px 0; }
+canvas { background: #fff; border: 1px solid #ccc; border-radius: 6px; width: 100%; touch-action: none; }
+pre { background: #fff; border: 1px solid #ccc; border-radius: 6px; padding: 8px; overflow: auto;
+      max-height: 16em; font-size: 12px; margin: 0; }
+table { border-collapse: collapse; font: 12px monospace; }
+td, th { border: 1px solid #ddd; padding: 2px 6px; text-align: right; }
+.ok { color: #1a7f37; }
+.bad { color: #b42318; }
+@media (max-width: 800px) { main { grid-template-columns: 1fr; } }

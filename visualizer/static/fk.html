@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Project 3: forward kinematics: visualizer</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main>
+  <h1>Project 3: forward kinematics <small id="connection">checking...</small></h1>
+  <aside>
+    <fieldset>
+      <legend>Robot description (<code>robot_description</code>)</legend>
+      <div class="row">
+        <select id="urdfPreset">
+          <option value="arm">Sample: 3-DOF Arm</option>
+          <option value="branch">Sample: Branching Bot</option>
+          <option value="prismatic">Sample: Prismatic Gantry</option>
+        </select>
+        <input type="file" id="urdfFile" accept=".urdf,.xml" title="Load URDF file from disk">
+      </div>
+      <textarea id="urdfInput" spellcheck="false"></textarea>
+      <div class="row">
+        <button id="loadUrdf">Set robot_description</button>
+        <span id="descStatus" class="muted">not loaded from UI yet</span>
+      </div>
+      <pre id="descReply">no status yet</pre>
+    </fieldset>
+
+    <fieldset>
+      <legend>Joint states (<code>/joint_states</code>)</legend>
+      <div class="row">
+        <button id="resetJoints">Reset joints to 0</button>
+        <button id="publishJoints">Publish now</button>
+      </div>
+      <div id="jointControls" class="muted">Load a URDF above or wait for <code>/tf</code>.</div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Global pose (<code>/global_pose</code>)</legend>
+      <div class="grid-inputs">
+        <label>x <input type="number" id="gpX" value="0" step="0.1"></label>
+        <label>y <input type="number" id="gpY" value="0" step="0.1"></label>
+        <label>z <input type="number" id="gpZ" value="0" step="0.1"></label>
+        <label>yaw <input type="number" id="gpYaw" value="0" step="0.1"></label>
+      </div>
+      <div class="row">
+        <button id="applyGlobalPose">Publish /global_pose</button>
+        <button id="resetGlobalPose">Reset pose</button>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Example round trip</legend>
+      <p class="muted">Calls <code>/param_server/get_param</code> with <code>{"name": "/robot_state_publisher/description_status"}</code>.</p>
+      <button id="example">Call /param_server/get_param</button>
+      <pre id="reply">no reply yet</pre>
+    </fieldset>
+  </aside>
+
+  <section>
+    <div class="toolbar">
+      <button id="resetView">Reset camera</button>
+      <label><input type="checkbox" id="showGrid" checked> Grid</label>
+      <label><input type="checkbox" id="showAxes" checked> Link axes</label>
+      <label><input type="checkbox" id="showLabels" checked> Labels</label>
+      <label>Axis size <input type="range" id="axisScale" min="0.05" max="0.6" step="0.05" value="0.2" style="width:90px"></label>
+      <span id="sceneStats" class="muted">Waiting for /xform_world...</span>
+    </div>
+    <canvas id="view" width="840" height="540"></canvas>
+    <fieldset>
+      <legend>World transforms (<code>/xform_world</code>)</legend>
+      <div style="overflow:auto; max-height: 220px;">
+        <table>
+          <thead>
+            <tr><th>Link</th><th>Parent</th><th>x (m)</th><th>y (m)</th><th>z (m)</th></tr>
+          </thead>
+          <tbody id="poseTable">
+            <tr><td colspan="5" style="text-align:center">No messages received yet</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </fieldset>
+  </section>
+</main>
+<script src="/bridge.js"></script>
+<script src="/fk.js"></script>
+</body>
+</html>
